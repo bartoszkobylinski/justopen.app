@@ -6,6 +6,8 @@
  * and the visual layer in templates/*.html.
  */
 
+require_once __DIR__ . '/analytics.php';
+
 const JO_SUPPORTED_LANGS = ['pl', 'en'];
 const JO_DEFAULT_LANG    = 'en';
 const JO_INPUT_MAX_LEN   = 2000;
@@ -398,6 +400,12 @@ function jo_render_home(array $view): string
         'result' => null,
     ];
 
+    // Keep the promise on the result box truthful: with analytics enabled the
+    // server does keep aggregated click counts for short links.
+    if (jo_stats_enabled()) {
+        $context['t']['result_description'] = jo_t($lang, 'result_description_tracked');
+    }
+
     $result = $view['result'] ?? null;
     if (is_array($result)) {
         $context['result'] = [
@@ -445,6 +453,70 @@ function jo_render_404(string $lang, string $message, string $baseUrl): string
     return jo_render_with_layout($lang, jo_t($lang, 'site_title'), $baseUrl, $content);
 }
 
+/**
+ * The mini template engine has no loop construct, so table rows and daily bars
+ * are assembled here and injected as raw HTML ({{{rows}}} / {{{days}}}).
+ * Everything interpolated is escaped or cast to int.
+ */
+function jo_stats_rows_html(array $links): string
+{
+    $html = '';
+    foreach ($links as $link) {
+        $path = jo_escape((string) ($link['short_path'] ?? ''));
+        $html .= '<tr class="border-t border-zinc-800">'
+            . '<td class="break-all px-4 py-3"><a class="text-emerald-300 hover:text-emerald-200" href="' . $path . '">' . $path . '</a></td>'
+            . '<td class="px-4 py-3 text-right font-semibold text-zinc-50">' . (int) ($link['total'] ?? 0) . '</td>'
+            . '<td class="px-4 py-3 text-right text-zinc-400">' . (int) ($link['mobile'] ?? 0) . '</td>'
+            . '<td class="px-4 py-3 text-right text-zinc-400">' . (int) ($link['desktop'] ?? 0) . '</td>'
+            . '</tr>';
+    }
+    return $html;
+}
+
+function jo_stats_days_html(array $days): string
+{
+    $max = 0;
+    foreach ($days as $day) {
+        $max = max($max, (int) ($day['total'] ?? 0));
+    }
+    if ($max === 0) {
+        return '';
+    }
+
+    $html = '';
+    foreach ($days as $day) {
+        $total   = (int) ($day['total'] ?? 0);
+        $percent = (int) round($total * 100 / $max);
+        $html .= '<div class="flex items-center gap-3 text-sm">'
+            . '<span class="w-24 shrink-0 text-zinc-500">' . jo_escape((string) ($day['day'] ?? '')) . '</span>'
+            . '<span class="flex-1"><span class="block h-3 bg-emerald-500/70" style="width: ' . $percent . '%"></span></span>'
+            . '<span class="w-12 text-right text-zinc-400">' . $total . '</span>'
+            . '</div>';
+    }
+    return $html;
+}
+
+function jo_render_stats(string $lang, array $summary, string $baseUrl): string
+{
+    $rows = jo_stats_rows_html($summary['links'] ?? []);
+    $days = jo_stats_days_html($summary['days'] ?? []);
+
+    $context = [
+        't'        => jo_translation_strings($lang),
+        'lang'     => $lang,
+        'total'    => (int) ($summary['total'] ?? 0),
+        'today'    => (int) ($summary['today'] ?? 0),
+        'last7'    => (int) ($summary['last7'] ?? 0),
+        'rows'     => $rows,
+        'days'     => $days,
+        'empty'    => $rows === '' ? '1' : '',
+        'home_url' => $baseUrl . '/?lang=' . $lang,
+    ];
+
+    $content = jo_render_template('stats', $context);
+    return jo_render_with_layout($lang, jo_t($lang, 'site_title'), $baseUrl, $content);
+}
+
 
 /* -------------------------------------------------------------------------
  * Routing — entry point used by index.php
@@ -487,6 +559,34 @@ function jo_route_api_shorten(string $method, array $post, string $baseUrl, stri
             'provider'       => $result['provider'],
             'provider_label' => $result['provider_label'],
         ]),
+    ];
+}
+
+/**
+ * Analytics dashboard. Fail-closed: unless analytics is enabled AND a valid key
+ * is supplied, the page is indistinguishable from any other unknown path.
+ */
+function jo_route_stats(array $get, string $lang, string $baseUrl): array
+{
+    $headers = jo_security_headers();
+    $key     = $get['key'] ?? '';
+
+    if (!is_string($key) || !jo_stats_key_valid($key)) {
+        return [
+            'type'    => 'page',
+            'status'  => 404,
+            'headers' => $headers,
+            'body'    => jo_render_404($lang, jo_t($lang, 'error_not_found'), $baseUrl),
+        ];
+    }
+
+    $headers['X-Robots-Tag'] = 'noindex, nofollow';
+
+    return [
+        'type'    => 'page',
+        'status'  => 200,
+        'headers' => $headers,
+        'body'    => jo_render_stats($lang, jo_stats_summary(), $baseUrl),
     ];
 }
 
@@ -537,6 +637,10 @@ function jo_route_request(array $server, array $get, array $post): array
         return jo_route_api_shorten($method, $post, $baseUrl, $lang);
     }
 
+    if ($path === '/stats' || $path === '/stats/') {
+        return jo_route_stats($get, $lang, $baseUrl);
+    }
+
     try {
         $resolved = jo_resolve_short_path($path);
     } catch (InvalidArgumentException $exception) {
@@ -548,7 +652,13 @@ function jo_route_request(array $server, array $get, array $post): array
         ];
     }
 
-    $platform = jo_detect_platform((string) ($server['HTTP_USER_AGENT'] ?? ''));
+    $platform  = jo_detect_platform((string) ($server['HTTP_USER_AGENT'] ?? ''));
+    $userAgent = (string) ($server['HTTP_USER_AGENT'] ?? '');
+
+    // Counted here, before the branch, so desktop 302s are recorded too — they
+    // never render HTML, so no client-side tracker could ever see them.
+    jo_track($path, (string) $resolved['provider'], $platform, $userAgent);
+
     if ($platform === 'desktop') {
         return [
             'type'     => 'redirect',

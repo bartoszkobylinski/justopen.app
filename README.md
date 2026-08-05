@@ -15,6 +15,8 @@ You can also use [public, shared version of this software](https://justopen.app)
 
 Nothing is persisted: **links are not stored in a database or on disk**. Short paths are derived from the original URL using rules in `services.php`, and resolved again on each request. Stateless by design.
 
+The only exception is **optional click counting**, which is off until you switch it on — see [Analytics](#analytics-optional).
+
 ## Requirements
 
 | Requirement | Notes |
@@ -68,6 +70,53 @@ curl -X POST -d 'url=https://www.youtube.com/watch?v=dQw4w9WgXcQ' https://yourdo
 
 Like the rest of the app the endpoint is **stateless** — nothing is stored; the short link is derived from the input on each call. There is **no authentication or rate limiting**; if you expose it publicly, put rate limiting in front of it (web server or proxy layer).
 
+## Analytics (optional)
+
+Want to know how many people click your links? There is a built-in counter and a small dashboard at `/stats`. It is **off by default** — the app stays fully stateless until you turn it on.
+
+### Why not Google Analytics or Plausible?
+
+They cannot see most of your clicks. On desktop a short link is an immediate HTTP redirect — no page is ever rendered, so no JavaScript tracker can run. On mobile the landing page jumps to the native app after ~120 ms, which usually kills the tracking request mid-flight. Counting therefore happens on the server, where every click is visible.
+
+### Turning it on — two steps
+
+1. Create a folder named **`data`** next to `index.php`. Its presence is the on/off switch; the web server must be able to write into it.
+2. Inside it create a file named **`stats.key`** containing one line — your own secret password, at least 8 characters. This is what unlocks the dashboard.
+
+Then open:
+
+```
+https://yourdomain.com/stats?key=YOUR-SECRET
+```
+
+To turn everything off again, delete the `data` folder. That also deletes the collected numbers.
+
+### Security
+
+The `data` folder holds the click database and your dashboard password, so it must never be downloadable over HTTP. The shipped `.htaccess` blocks it in two independent ways (a rewrite rule and a file-extension rule). **If your server does not use `.htaccess` — for example nginx — you must add an equivalent block yourself before enabling analytics.** Verify it by opening `https://yourdomain.com/data/stats.key` in a browser: you should get 403 or 404, never the file contents.
+
+Without a valid `stats.key`, `/stats` returns a normal 404, so the dashboard does not reveal that it exists. The key travels in the URL, which means it can appear in server access logs; treat it as a shared password, not as a strong secret, and change it by editing the file.
+
+Hardening for the cautious: move the database outside the document root by editing the `JO_STATS_DIR` constant in `analytics.php`.
+
+### What is recorded
+
+One aggregated row per day, short path and platform, holding a counter:
+
+| day | short_path | provider | platform | hits |
+|-----|------------|----------|----------|------|
+| 2026-08-05 | /yt/dQw4w9WgXcQ | yt | desktop | 42 |
+
+**No IP addresses, no user agents, no cookies, no per-visit rows.** A single visitor cannot be identified or reconstructed, which keeps the feature outside the reach of consent-banner requirements in most jurisdictions. Dates are UTC.
+
+Requests from bots and messenger link previews (WhatsApp, Telegram, Slack, Discord, Facebook and friends) are filtered out — otherwise one paste into a group chat would inflate the counter by several clicks nobody made.
+
+### Known limits
+
+- It counts **clicks, not people**. Distinguishing visitors requires identifying them; this deliberately does not.
+- The dashboard lists the 100 most clicked links and the last 14 days.
+- If SQLite is unavailable or the folder is read-only, counting silently does nothing. A redirect is never allowed to fail because of analytics.
+
 ## Project layout
 
 ```
@@ -75,8 +124,10 @@ index.php          # Front controller
 engine.php         # Routing, parsing, templates, security headers
 services.php       # Provider definitions (parse + deep link templates)
 translations.php   # UI strings (PL / EN)
+analytics.php      # Optional click counting + /stats data (off unless data/ exists)
 templates/         # HTML templates (server-side only; blocked from direct HTTP)
-.htaccess          # Rewrite + protect templates/
+data/              # Created by you to enable analytics; blocked from direct HTTP
+.htaccess          # Rewrite + protect templates/ and data/
 ```
 
 ## Author

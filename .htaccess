@@ -8,7 +8,18 @@ Options -Indexes
     # Templates are only consumed by the server-side rendering engine.
     RewriteRule ^templates(?:/|$) - [F,L]
 
+    # Block direct access to the analytics directory. It holds the SQLite click
+    # database and the stats access key; neither may be downloadable over HTTP.
+    RewriteRule ^data(?:/|$) - [F,L]
+
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteRule ^ index.php [L,QSA]
+</IfModule>
+
+# Second line of defence for the analytics files, in case mod_rewrite is off.
+<IfModule mod_authz_core.c>
+    <FilesMatch "\.(sqlite|sqlite-journal|sqlite-wal|sqlite-shm|key)$">
+        Require all denied
+    </FilesMatch>
 </IfModule>

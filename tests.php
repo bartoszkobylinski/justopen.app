@@ -128,6 +128,75 @@ $threw = false;
 try { jo_parse_input_url('https://evil.com/watch?v=abc'); } catch (InvalidArgumentException $e) { $threw = true; }
 assert_eq($threw, true, 'unsupported host throws');
 
+// ─── Analytics: bot filtering ───────────────────────────────────────────────
+
+echo "\n[Analytics - bot filtering]\n";
+
+assert_eq(jo_is_bot('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'), false, 'real iPhone browser is not a bot');
+assert_eq(jo_is_bot('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36'), false, 'real desktop browser is not a bot');
+assert_eq(jo_is_bot('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'), false, 'real Android browser is not a bot');
+assert_eq(jo_is_bot('facebookexternalhit/1.1'), true, 'Facebook link preview is a bot');
+assert_eq(jo_is_bot('WhatsApp/2.23.20.79'), true, 'WhatsApp preview is a bot');
+assert_eq(jo_is_bot('TelegramBot (like TwitterBot)'), true, 'Telegram preview is a bot');
+assert_eq(jo_is_bot('Slackbot-LinkExpanding 1.0'), true, 'Slack preview is a bot');
+assert_eq(jo_is_bot('curl/8.4.0'), true, 'curl is a bot');
+assert_eq(jo_is_bot(''), true, 'empty user agent is a bot');
+
+// ─── Analytics: opt-in storage and stats page ───────────────────────────────
+
+echo "\n[Analytics - opt-in storage]\n";
+
+if (is_dir(JO_STATS_DIR)) {
+    echo "  … skipped: data/ already exists, refusing to touch live analytics data\n";
+} else {
+    assert_eq(jo_stats_enabled(), false, 'analytics is off while data/ is absent');
+
+    $summary = jo_stats_summary();
+    assert_eq($summary['total'], 0, 'summary is empty while analytics is off');
+
+    jo_track('/yt/dQw4w9WgXcQ', 'yt', 'desktop', 'Mozilla/5.0 Chrome/120.0');
+    assert_eq(is_file(JO_STATS_DB), false, 'no database is created while analytics is off');
+
+    mkdir(JO_STATS_DIR, 0775);
+    clearstatcache();
+    assert_eq(jo_stats_enabled(), true, 'analytics is on once data/ exists');
+
+    $human   = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36';
+    $phone   = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36';
+    jo_track('/yt/dQw4w9WgXcQ', 'yt', 'desktop', $human);
+    jo_track('/yt/dQw4w9WgXcQ', 'yt', 'desktop', $human);
+    jo_track('/yt/dQw4w9WgXcQ', 'yt', 'android', $phone);
+    jo_track('/yt/dQw4w9WgXcQ', 'yt', 'desktop', 'facebookexternalhit/1.1');
+
+    $summary = jo_stats_summary();
+    assert_eq($summary['total'], 3, 'three human clicks counted, bot preview ignored');
+    assert_eq((string) $summary['links'][0]['short_path'], '/yt/dQw4w9WgXcQ', 'clicks grouped by short path');
+    assert_eq((int) $summary['links'][0]['desktop'], 2, 'desktop clicks aggregated');
+    assert_eq((int) $summary['links'][0]['mobile'], 1, 'mobile clicks aggregated');
+
+    echo "\n[Analytics - stats page is fail-closed]\n";
+
+    $response = jo_route_request(['REQUEST_URI' => '/stats'], [], []);
+    assert_eq($response['status'], 404, 'stats page is hidden without data/stats.key');
+
+    file_put_contents(JO_STATS_KEY_FILE, "s3cret-key-value\n");
+
+    $response = jo_route_request(['REQUEST_URI' => '/stats'], ['key' => 'wrong-key-value'], []);
+    assert_eq($response['status'], 404, 'stats page rejects a wrong key');
+
+    $response = jo_route_request(['REQUEST_URI' => '/stats'], ['key' => 's3cret-key-value'], []);
+    assert_eq($response['status'], 200, 'stats page opens with the right key');
+    assert_contains($response['body'], '/yt/dQw4w9WgXcQ', 'stats page lists the tracked link');
+
+    file_put_contents(JO_STATS_KEY_FILE, "short\n");
+    $response = jo_route_request(['REQUEST_URI' => '/stats'], ['key' => 'short'], []);
+    assert_eq($response['status'], 404, 'a key below the minimum length counts as unconfigured');
+
+    @unlink(JO_STATS_DB);
+    @unlink(JO_STATS_KEY_FILE);
+    @rmdir(JO_STATS_DIR);
+}
+
 // ─── Summary ────────────────────────────────────────────────────────────────
 
 echo "\n" . str_repeat('─', 50) . "\n";

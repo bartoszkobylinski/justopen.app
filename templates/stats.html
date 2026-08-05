@@ -1,0 +1,52 @@
+<section class="mx-auto max-w-5xl">
+    <p class="text-sm uppercase tracking-[0.2em] text-emerald-300">{{t.stats_title}}</p>
+    <h1 class="mt-4 text-3xl text-zinc-50"><span class="text-emerald-400">$</span> {{t.stats_subtitle}}</h1>
+
+    <div class="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div class="border border-emerald-500/60 bg-emerald-500/[0.06] p-5">
+            <p class="text-sm text-zinc-400">{{t.stats_total}}</p>
+            <p class="mt-2 text-3xl font-semibold text-emerald-200">{{total}}</p>
+        </div>
+        <div class="border border-zinc-700 bg-zinc-950 p-5">
+            <p class="text-sm text-zinc-400">{{t.stats_last7}}</p>
+            <p class="mt-2 text-3xl font-semibold text-zinc-50">{{last7}}</p>
+        </div>
+        <div class="border border-zinc-700 bg-zinc-950 p-5">
+            <p class="text-sm text-zinc-400">{{t.stats_today}}</p>
+            <p class="mt-2 text-3xl font-semibold text-zinc-50">{{today}}</p>
+        </div>
+    </div>
+
+    {{#if empty}}
+    <p class="mt-10 border border-zinc-700 bg-zinc-950 px-4 py-6 text-base text-zinc-400">{{t.stats_empty}}</p>
+    {{/if}}
+
+    {{#if rows}}
+    <h2 class="mt-12 text-xl text-zinc-100">{{t.stats_top_title}}</h2>
+    <div class="mt-4 overflow-x-auto border border-zinc-800 bg-zinc-950">
+        <table class="w-full min-w-[32rem] text-left text-base">
+            <thead>
+                <tr class="text-sm uppercase tracking-wider text-zinc-500">
+                    <th class="px-4 py-3 font-normal">{{t.stats_col_link}}</th>
+                    <th class="px-4 py-3 text-right font-normal">{{t.stats_col_clicks}}</th>
+                    <th class="px-4 py-3 text-right font-normal">{{t.stats_col_mobile}}</th>
+                    <th class="px-4 py-3 text-right font-normal">{{t.stats_col_desktop}}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{{rows}}}
+            </tbody>
+        </table>
+    </div>
+    {{/if}}
+
+    {{#if days}}
+    <h2 class="mt-12 text-xl text-zinc-100">{{t.stats_daily_title}}</h2>
+    <div class="mt-4 space-y-2 border border-zinc-800 bg-zinc-950 p-5">
+        {{{days}}}
+    </div>
+    {{/if}}
+
+    <p class="mt-10 text-sm leading-relaxed text-zinc-400">{{t.stats_privacy}}</p>
+    <a class="mt-6 inline-flex text-sm text-zinc-400 hover:text-emerald-300" href="{{home_url}}">{{t.back_home}}</a>
+</section>
